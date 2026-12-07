@@ -1,31 +1,25 @@
 # Newskill Serike V2 TKL — SignalRGB Plugin & Python RGB Controller
 
-[![Status](https://img.shields.io/badge/Status-Tested%20%26%20100%25%20Working-success.svg)]()
-[![Hardware](https://img.shields.io/badge/Hardware-Newskill%20Serike%20V2%20TKL%20White-blue.svg)]()
-[![Methodology](https://img.shields.io/badge/Built%20With-Vibecoding-purple.svg)]()
-[![License](https://img.shields.io/badge/License-MIT-green.svg)]()
+[![tests](https://github.com/alex61194/newskill-serike-v2-rgb/actions/workflows/tests.yml/badge.svg)](https://github.com/alex61194/newskill-serike-v2-rgb/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Custom **SignalRGB plugin** and standalone **Python CLI controller** for the **Newskill Serike V2 TKL** mechanical gaming keyboard (White / Ivory and Black editions).
+Custom **SignalRGB plugin** and standalone **Python CLI controller** for the **Newskill Serike V2 TKL** mechanical keyboard (ISO-ES layout, White/Ivory and Black editions).
 
-> **Built with Vibecoding & Fully Tested on Real Hardware**  
-> This entire project was built and reverse-engineered through **vibecoding** — extracting raw USB HID pcap packet captures, decoding the internal electrical matrix, bypassing firmware quirks, and engineering a zero-allocation render pipeline.  
-> **100% Tested and Verified:** All 86 physical keys illuminate flawlessly with smooth 60 FPS SignalRGB canvas effects, without any keys dropping to the keyboard's default red fallback state.
+![Newskill Serike V2 TKL White](serike_v2_tkl_white.png)
+
+> **Built with vibecoding, tested on real hardware.**
+> The protocol was reverse-engineered from USB HID packet captures. The plugin has been tested on a Serike V2 TKL White: all 86 keys follow SignalRGB canvas effects.
 
 ---
 
 ## Table of Contents
 1. [Hardware Specifications](#hardware-specifications)
-2. [Step-by-Step: How the Plugin Works](#step-by-step-how-the-plugin-works)
-   - [1. USB Endpoint Matching & Priority Override](#1-usb-endpoint-matching--priority-override)
-   - [2. Hardware Initialization Handshake](#2-hardware-initialization-handshake)
-   - [3. Hardware Electrical Matrix (102 Slots)](#3-hardware-electrical-matrix-102-slots)
-   - [4. The "Keys Turning Red" Firmware Bug & Fix](#4-the-keys-turning-red-firmware-bug--the-virtual-grid-fix)
-   - [5. Zero-Allocation 60 FPS Render Engine](#5-zero-allocation-60-fps-render-engine)
-   - [6. Device Image & Metadata](#6-device-image--metadata)
+2. [How the Plugin Works](#how-the-plugin-works)
 3. [SignalRGB Plugin Installation](#signalrgb-plugin-installation)
-4. [Python CLI Tool (`newskill_rgb.py`)](#python-cli-tool-newskill_rgbpy)
+4. [Python CLI Tool](#python-cli-tool-newskill_rgbpy)
 5. [Hardware Key Matrix Reference](#hardware-key-matrix-reference)
-6. [License](#license)
+6. [Development & Tests](#development--tests)
+7. [License](#license)
 
 ---
 
@@ -33,194 +27,158 @@ Custom **SignalRGB plugin** and standalone **Python CLI controller** for the **N
 
 | Property | Value |
 | :--- | :--- |
-| **Keyboard Model** | Newskill Serike V2 TKL (Tenkeyless, 86 keys, ISO-ES Spanish layout) |
+| **Keyboard Model** | Newskill Serike V2 TKL (86 keys + volume knob, ISO-ES layout) |
 | **USB Vendor ID (VID)** | `0x05AC` |
-| **USB Product ID (PID)** | `0x024F` (shares default identifier with Apple Aluminium Keyboard) |
-| **Target Interface** | Interface `1` |
-| **HID Usage Page / Usage**| Usage Page `0xFF00`, Usage `0x0001` (Vendor-defined custom HID pipe) |
-| **Report ID & Size** | Report ID `0x06`, Report Size: `520 bytes` |
-| **Electrical Matrix** | 17 columns × 6 rows = 102 LED hardware slots ($6 \times \text{Col} + \text{Row}$) |
+| **USB Product ID (PID)** | `0x024F` (shares the identifier of the Apple Aluminium Keyboard) |
+| **Target Interface** | Interface `1`, HID collection `6` (`Col06`) |
+| **HID Usage Page / Usage**| `0xFF00` / `0x0001` (vendor-defined) |
+| **Report ID & Size** | Feature report `0x06`, `520 bytes` |
+| **Electrical Matrix** | 17 columns × 6 rows = 102 LED slots (`6 × column + row`) |
 
 ---
 
-## Step-by-Step: How the Plugin Works
-
-Understanding how this plugin drives the keyboard requires looking at how SignalRGB interacts with USB HID hardware and how the keyboard firmware operates:
+## How the Plugin Works
 
 ```
-+-------------------------------------------------------------+
-|                     SignalRGB Canvas Engine                 |
-|               (Generates 2D color coordinates)              |
-+-------------------------------------------------------------+
-                               |
-                               v
-+-------------------------------------------------------------+
-|        buildGrid() (18x6 Continuous Virtual Grid)           |
-|  - Prevents canvas coordinate gaps                          |
-|  - Guarantees non-zero RGB sample stream                    |
-+-------------------------------------------------------------+
-                               |
-                               v
-+-------------------------------------------------------------+
-|           Zero-Allocation Render Loop (60 FPS)              |
-|  - Samples device.color(x, y) for all 86 keys               |
-|  - In-place mutation into static 520-byte packet buffer     |
-|  - Direct index write: packet[8 + (vLeds[i] * 3)]           |
-+-------------------------------------------------------------+
-                               |
-                               v
-+-------------------------------------------------------------+
-|           HID Feature Report 0x06 (Command 0x08)            |
-|  - Header: 06 08 00 00 01 00 7A 01 (378 bytes TrueColor)   |
-|  - Direct 24-bit per-key RGB payload sent to Interface 1    |
-+-------------------------------------------------------------+
+SignalRGB canvas (18x6 grid, 108 points)
+        |
+        v
+Render(): device.color(x, y) for each of the 86 keys
+        |  writes into a pre-allocated 520-byte buffer
+        |  at packet[8 + slot * 3]
+        v
+Feature report 0x06 / command 0x08
+  header 06 08 00 00 01 00 7A 01  (0x017A = 378 bytes = 126 slots x RGB)
 ```
 
-### 1. USB Endpoint Matching & Priority Override
-- **Endpoint Filter (`Validate`):**  
-  The keyboard exposes multiple HID interfaces (standard keyboard endpoint, media consumer control, vendor-defined control pipe). The plugin strictly filters for Interface 1 with Usage Page `0xFF00` and Usage `0x0001`:
-  ```javascript
-  export function Validate(endpoint) {
-      return endpoint.interface === 1 && endpoint.usage === 0x0001 && endpoint.usage_page === 0xFF00;
-  }
-  ```
-- **Priority Override (`ZZZ_` prefix):**  
-  Because the keyboard's internal controller inherits the USB PID `0x024F`, SignalRGB's generic built-in `SONIX_Keyboard_Controller.js` also attempts to claim the device. SignalRGB's `PluginCrawler` loads plugins in alphabetical order. Naming our plugin `ZZZ_Newskill_Serike_V2_TKL.js` guarantees it is processed **after** the Sonix controller, correctly registering Newskill as the authoritative driver.
+### 1. Endpoint matching
+On Windows, interface 1 exposes **three** collections with usage page `0xFF00` / usage `0x0001`: `Col03` (0-byte feature report), `Col05` (6 bytes) and `Col06` (520 bytes). Sending a 520-byte report to `Col03` or `Col05` blocks SignalRGB's HID I/O thread, so the plugin binds **only** to collection 6:
 
-### 2. Hardware Initialization Handshake
-When SignalRGB loads or reloads the plugin, `Initialize()` runs a two-step handshake sequence:
-1. **INIT Report (`0x84`):**  
-   Sends `[0x06, 0x84, 0x00, 0x00, 0x01, 0x00, 0x80, 0x00, ...zeros to 520]` to wake up the internal LED controller and unlock direct streaming.
-2. **CONFIG Report (`0x04`):**  
-   Sends a 520-byte configuration frame configuring controller limits, profile settings, and disabling onboard animation cycling.
-
-### 3. Hardware Electrical Matrix (102 Slots)
-The physical keys are not wired sequentially from 0 to 85. Instead, the PCB features a 17-column by 6-row electrical circuit ($17 \times 6 = 102$ possible slots).
-The hardware index for any LED is governed by:
-$$\text{Hardware LED Index} = 6 \times \text{Column} + \text{Row}$$
-- `vLeds`: An array of 86 integers mapping each physical key in logical order to its electrical index in the matrix.
-- `vLedPositions`: An array of `[x, y]` coordinates mapping each physical key to its 2D physical position on the keyboard layout.
-
-### 4. The "Keys Turning Red" Firmware Bug & The Virtual Grid Fix
-- **The Problem:**  
-  When earlier iterations tried to register only the 86 physical keys directly in `LedNames()` and `LedPositions()`, certain keys would randomly stop updating and fall back to the keyboard's factory default **static red** color.  
-- **Root Cause:**  
-  SignalRGB's canvas effect sampler interpolates colors across a continuous surface. When keys have sparse or non-continuous coordinate bounds, `device.color(x, y)` returns `[0, 0, 0]` for boundary positions. The Newskill keyboard firmware interprets `[0, 0, 0]` packets or empty updates as "signal lost", immediately reverting unaddressed LEDs to its internal red fallback profile.
-- **The Solution:**  
-  The plugin implements `buildGrid()` returning an 18×6 virtual canvas (108 points) for SignalRGB's layout registration. During the render pass, each physical key samples from its dedicated `vLedPositions[i]`, ensuring continuous color data is sent to every LED on every frame.
-
-### 5. Zero-Allocation 60 FPS Render Engine
-At 60 frames per second, creating arrays or concatenating buffers (`new Array()` or `array.concat()`) creates over **3,600 heap allocations per minute**, causing periodic garbage collection (GC) micro-stutters.
-
-This plugin achieves **zero heap allocations** inside `Render()`:
 ```javascript
-// Pre-allocated static 520-byte packet buffer in global scope
-var packet = new Array(520).fill(0);
-packet[0] = 0x06; // Report ID
-packet[1] = 0x08; // 24-bit TrueColor Direct RGB Command
-packet[4] = 0x01;
-packet[6] = 0x7A; // 378 bytes payload (126 slots * 3 RGB channels, little-endian: 0x017A)
-packet[7] = 0x01;
-
-export function Render() {
-    // Direct index mutation — 0 new allocations
-    for (var i = 0; i < vLeds.length; i++) {
-        var color = device.color(vLedPositions[i][0], vLedPositions[i][1]);
-        var ledIdx = 8 + (vLeds[i] * 3);
-        packet[ledIdx]     = color[0];
-        packet[ledIdx + 1] = color[1];
-        packet[ledIdx + 2] = color[2];
-    }
-    device.send_report(packet, 520);
-    device.pause(1);
+export function Validate(endpoint) {
+    return endpoint.interface === 1 && endpoint.usage === 0x0001 &&
+           endpoint.usage_page === 0xFF00 && endpoint.collection === 0x0006;
 }
 ```
 
-### 6. Device Image & Metadata
-- **`DeviceType()`:** Returns `"keyboard"` so SignalRGB categorizes it cleanly under the Keyboards section.
-- **`ConflictingProcesses()`:** Declares OEM utilities (`["Newskill.exe", "Serike.exe"]`) to prevent USB bus collisions.
-- **`ImageUrl()`:** Links directly to the official high-resolution, transparent-background top-down render of the **Newskill Serike V2 TKL White (Ivory)**.
+`Initialize()` also calls `device.set_endpoint(1, 0x0001, 0xFF00, 0x0006)` to make sure reports go to that collection.
+
+### 2. Plugin priority (`ZZZ_` prefix)
+SignalRGB's generic `SONIX_Keyboard_Controller.js` matches the same VID/PID. SignalRGB loads plugins in alphabetical order, so the file is named `ZZZ_Newskill_Serike_V2_TKL.js` to be processed after the Sonix controller.
+
+### 3. Software-mode handshake (no flash writes)
+`Initialize()` sends one **"set profile" (`0x04`)** frame that switches the keyboard MCU into software-controlled RGB.
+
+The factory CONFIG frame captured from the OEM software ends with the bytes **`0x5A 0xA5`**. That pair **commits the profile to flash and reboots the MCU**: the keyboard disconnects from USB, SignalRGB reconnects and re-initializes it, and the result is a disconnect loop plus needless flash wear. Both the plugin and the CLI send the frame **without** `0x5A 0xA5`, so the change stays in RAM.
+
+> Earlier versions of this plugin (and of the CLI) sent the full frame on every start. If keys reverted to the factory **red** profile, the reboot caused by that commit is the most likely explanation.
+
+### 4. Electrical matrix
+Keys are not wired in order: the PCB uses a 17 × 6 matrix, so `slot = 6 × column + row`. Three tables in the plugin describe the 86 keys in the same order:
+- `vLedNames` — key label (ISO-ES: `Ñ`, `Ç`, `º`, `¡`…)
+- `vLedPositions` — `[x, y]` on the 18 × 6 SignalRGB canvas
+- `vLeds` — matrix slot
+
+### 5. Canvas layout
+`LedNames()` / `LedPositions()` register the full 18 × 6 grid (108 points), so the canvas has no gaps. Grid points that hold a key carry that key's name, and the empty points show as `- x,y`. When rendering, each key samples the canvas at its own position.
+
+### 6. Render loop
+The 520-byte color packet is allocated once and rewritten in place on every frame. There is no `new Array()` or `concat` per frame. `device.color()` returns a fresh array, so the loop isn't strictly allocation-free, but the per-frame garbage is small. After each frame the plugin waits 10 ms (`device.pause(10)`) so the keyboard can keep up.
+
+### 7. Settings and shutdown
+- **Lighting Mode:** `Canvas` (follows the active effect) or `Forced` (solid color).
+- **Forced Color:** the color used in Forced mode.
+- **Shutdown Color:** applied when SignalRGB closes or the PC shuts down. On **sleep/suspend** the keys are turned **off** instead.
+- **Conflicting processes:** `OemDrv.exe`, `Newskill.exe` and `Serike.exe` (OEM utilities that fight over the device).
 
 ---
 
 ## SignalRGB Plugin Installation
 
-1. Copy `ZZZ_Newskill_Serike_V2_TKL.js` to your SignalRGB user plugins folder:
+1. Copy `ZZZ_Newskill_Serike_V2_TKL.js` to the SignalRGB user plugins folder:
    ```
    %USERPROFILE%\Documents\WhirlwindFX\Plugins\Newskill\
    ```
-   *(Create the `Newskill` directory if it does not already exist).*
-
+   Create the `Newskill` folder if it doesn't exist, and **delete any older copy** of the plugin there (for example `Newskill_Serike_V2_TKL.js`), so only one version is loaded.
 2. Restart SignalRGB (or reload plugins from Settings).
-3. The keyboard will appear in the **Devices** tab as **Newskill Serike V2 TKL** with its official white render.
-4. **Configurable Settings in SignalRGB:**
-   - **Lighting Mode:** `Canvas` (default, reactive RGB effects) or `Forced` (static solid color).
-   - **Forced Color:** Choose any color when in Forced mode.
-   - **Shutdown Color:** Color applied when the PC is sleeping, locked, or shutting down.
+3. The keyboard appears in **Devices** as **Newskill Serike V2 TKL**.
 
 ---
 
 ## Python CLI Tool (`newskill_rgb.py`)
 
-A standalone, dependency-light Python script to control the keyboard's RGB directly from the command line without SignalRGB.
+Controls the keyboard RGB directly, without SignalRGB.
 
 ### Requirements
 ```bash
-pip install hidapi
-# or on Windows: py -m pip install hidapi
+pip install -r requirements.txt     # installs hidapi
 ```
 
 ### Usage
 ```bash
-# List connected HID devices (auto-matches VID 0x05AC / PID 0x024F)
-python newskill_rgb.py list
+python newskill_rgb.py list                    # HID devices (default action)
+python newskill_rgb.py keys                    # key names for 'key'
 
-# Full keyboard on / off
-python newskill_rgb.py on
-python newskill_rgb.py off
-
-# Named colors
-python newskill_rgb.py red
-python newskill_rgb.py green
-python newskill_rgb.py blue
-python newskill_rgb.py cyan
-python newskill_rgb.py magenta
-python newskill_rgb.py yellow
-python newskill_rgb.py white
-
-# Custom HEX color
-python newskill_rgb.py hex #FF5500
-python newskill_rgb.py hex 00FFAA
-
-# Custom RGB values (0-255)
+python newskill_rgb.py on | off
+python newskill_rgb.py red | green | blue | cyan | magenta | yellow | white
+python newskill_rgb.py hex "#FF5500"           # also FF5500 or F50
 python newskill_rgb.py rgb 255 128 0
 
-# Individual key LED test (key index 0 to 101)
-python newskill_rgb.py key 0 255 0 0
+python newskill_rgb.py key Esc 255 0 0         # one key by name, the rest off
+python newskill_rgb.py key "Left Shift" 0 255 0
+python newskill_rgb.py slot 84 0 0 255         # raw matrix slot 0-101 (probe unmapped LEDs)
 
-# Automated RGB color cycle test
-python newskill_rgb.py test
+python newskill_rgb.py rainbow --seconds 30    # animated rainbow, Ctrl+C to stop
+python newskill_rgb.py test                    # cycle through the basic colors
+
+# Any color command accepts --brightness 0-100
+python newskill_rgb.py white --brightness 30
 ```
 
-> **Note:** If SignalRGB is running, it maintains an exclusive USB handle on Interface 1. Close SignalRGB before running `newskill_rgb.py`.
+Invalid values (for example `rgb 300 0 0` or an unknown key) are rejected with a clear message before anything is sent to the keyboard.
+
+> **Close SignalRGB first.** It keeps the device busy while it runs, so the CLI can't send anything.
+
+### Linux notes
+- Without root you need a udev rule, for example `/etc/udev/rules.d/99-newskill.rules`:
+  ```
+  SUBSYSTEM=="hidraw", ATTRS{idVendor}=="05ac", ATTRS{idProduct}=="024f", MODE="0660", TAG+="uaccess"
+  ```
+- Because the keyboard reports Apple's VID/PID, the kernel's `hid-apple` driver claims it, and F1–F12 may act as media keys. To make them normal function keys: `echo 2 | sudo tee /sys/module/hid_apple/parameters/fnmode`.
 
 ---
 
 ## Hardware Key Matrix Reference
 
-The 86 keys map to the 102-slot matrix as follows:
-
-| Row | Keys | Matrix Indices (`vLeds`) |
+| Row | Keys | Matrix slots (`vLeds`) |
 | :--- | :--- | :--- |
-| **Row 0** | Esc, F1–F12, Mute | `0, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 78, 96` |
-| **Row 1** | \`, 1–0, -, =, Backspace, Ins, Home, PgUp | `1, 7, 13, 19, 25, 31, 37, 43, 49, 55, 61, 67, 73, 79, 85, 91, 97` |
-| **Row 2** | Tab, Q–P, [, ], \\, Del, End, PgDn | `2, 8, 14, 20, 26, 32, 38, 44, 50, 56, 62, 68, 74, 75, 86, 92, 98` |
-| **Row 3** | CapsLock, A–L, ;, ', Enter | `3, 9, 15, 21, 27, 33, 39, 45, 51, 57, 63, 69, 81` |
-| **Row 4** | LShift, ISO \\<, Z–M, ,, ., /, RShift, Up | `4, 76, 10, 16, 22, 28, 34, 40, 46, 52, 58, 64, 82, 94` |
-| **Row 5** | LCtrl, LWin, LAlt, Space, RAlt, Fn, Menu, RCtrl, Left, Down, Right | `5, 11, 17, 35, 53, 59, 65, 83, 89, 95, 101` |
+| **0** | Esc, F1–F12, Knob | `0, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 78, 96` |
+| **1** | º, 1–0, ', ¡, Backspace, Insert, Home, Page Up | `1, 7, 13, 19, 25, 31, 37, 43, 49, 55, 61, 67, 73, 79, 85, 91, 97` |
+| **2** | Tab, Q–P, \`, +, Enter, Del, End, Page Down | `2, 8, 14, 20, 26, 32, 38, 44, 50, 56, 62, 68, 74, 75, 86, 92, 98` |
+| **3** | Caps Lock, A–L, Ñ, ´, Ç | `3, 9, 15, 21, 27, 33, 39, 45, 51, 57, 63, 69, 81` |
+| **4** | Left Shift, <, Z–M, ",", ".", -, Right Shift, Up | `4, 76, 10, 16, 22, 28, 34, 40, 46, 52, 58, 64, 82, 94` |
+| **5** | Left Ctrl, Win, Alt, Space, AltGr, Fn, Menu, Right Ctrl, Left, Down, Right | `5, 11, 17, 35, 53, 59, 65, 83, 89, 95, 101` |
+
+Unused slots: `6, 23, 29, 41, 47, 70, 71, 77, 80, 84, 87, 88, 90, 93, 99, 100`. You can probe them with `python newskill_rgb.py slot N`.
+
+---
+
+## Development & Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The tests need no hardware. They check that:
+- the plugin and the CLI use identical key tables (names, slots, positions);
+- the software-mode frame never contains `0x5A 0xA5`;
+- the color frame layout and the CLI argument validation are correct;
+- with Node.js installed, the plugin runs against a mock `device`, binds only to collection 6, and sends the expected packets in Canvas, Forced, shutdown and suspend.
+
+GitHub Actions runs them on every push.
 
 ---
 
 ## License
 
-This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
+MIT — see [LICENSE](LICENSE).
