@@ -62,6 +62,57 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(sum(r[8:]), 27)
 
 
+# First config read in newskill.pcapng (frame 2416), before the OEM app changed anything.
+FACTORY_READ = bytes.fromhex(
+    "06840000010080000003030100000404070006200100000000000100040400ff04"
+    + "00" * 31 + "ffff" + "0447" * 20
+    + "074707470744074407440744074407440744" + "04" * 10 + "5aa5"
+)
+
+
+class FakeDevice:
+    def __init__(self, answer):
+        self.answer, self.sent = answer, []
+
+    def send_feature_report(self, data):
+        self.sent.append(bytes(data))
+        return len(data)
+
+    def get_feature_report(self, report_id, size):
+        return list(self.answer)
+
+
+class ConfigTests(unittest.TestCase):
+    def test_factory_read_from_capture(self):
+        self.assertEqual(len(FACTORY_READ), 136)
+        cfg = cli.parse_config(FACTORY_READ)
+        self.assertEqual((cfg["mode"], cfg["effect"]), cli.FACTORY_MODE)
+        self.assertEqual(cfg["meaning"], "built-in effect 0x06 (factory default)")
+        self.assertTrue(cfg["signed"])
+        self.assertEqual(cfg["diff_from_oem"], [], "only the mode/effect bytes should differ")
+
+    def test_config_writes_never_carry_the_flash_signature(self):
+        for mode in (cli.FACTORY_MODE, cli.CUSTOM_MODE):
+            r = cli.make_config_report(*mode)
+            self.assertEqual(len(r), cli.REPORT_SIZE)
+            self.assertEqual(r[:8], cli.CONFIG_HEADER)
+            self.assertEqual(r[8 + cli.CONFIG_MODE_OFFSET], mode[0])
+            self.assertEqual(r[8 + cli.CONFIG_EFFECT_OFFSET], mode[1])
+            self.assertNotIn(cli.CONFIG_SIGNATURE, r)
+
+    def test_read_config_sends_only_the_read_request(self):
+        dev = FakeDevice(FACTORY_READ + bytes(cli.REPORT_SIZE - len(FACTORY_READ)))
+        cfg = cli.read_config(dev)
+        self.assertEqual(dev.sent, [cli.READ_CONFIG_REPORT])
+        self.assertEqual(cfg["mode"], 0)
+
+    def test_bad_answer_is_reported(self):
+        with self.assertRaises(cli.CliError):
+            cli.parse_config(b"")
+        with self.assertRaises(cli.CliError):
+            cli.parse_config(bytes([6, 0x08]) + bytes(200))
+
+
 class FakeHid:
     def __init__(self, paths):
         self.paths = paths
