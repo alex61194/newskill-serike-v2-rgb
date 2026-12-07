@@ -67,6 +67,8 @@ export function Validate(endpoint) {
 SignalRGB's generic `SONIX_Keyboard_Controller.js` matches the same VID/PID. SignalRGB loads plugins in alphabetical order, so the file is named `ZZZ_Newskill_Serike_V2_TKL.js` to be processed after the Sonix controller.
 
 ### 3. Software-mode handshake (no flash writes)
+> Full protocol notes, including what the USB captures show, are in [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
 `Initialize()` sends one **"set profile" (`0x04`)** frame that switches the keyboard MCU into software-controlled RGB.
 
 The factory CONFIG frame captured from the OEM software ends with the bytes **`0x5A 0xA5`**. That pair **commits the profile to flash and reboots the MCU**: the keyboard disconnects from USB, SignalRGB reconnects and re-initializes it, and the result is a disconnect loop plus needless flash wear. Both the plugin and the CLI send the frame **without** `0x5A 0xA5`, so the change stays in RAM.
@@ -131,6 +133,9 @@ python newskill_rgb.py slot 84 0 0 255         # raw matrix slot 0-101 (probe un
 python newskill_rgb.py rainbow --seconds 30    # animated rainbow, Ctrl+C to stop
 python newskill_rgb.py test                    # cycle through the basic colors
 
+python newskill_rgb.py info                    # read the keyboard's config (writes nothing)
+python newskill_rgb.py factory                 # EXPERIMENTAL: factory built-in effect, RAM only
+
 # Any color command accepts --brightness 0-100
 python newskill_rgb.py white --brightness 30
 ```
@@ -165,6 +170,14 @@ Unused slots: `6, 23, 29, 41, 47, 70, 71, 77, 80, 84, 87, 88, 90, 93, 99, 100`. 
 
 ## Development & Tests
 
+To analyze a new USB capture (for example to find the brightness or built-in effect commands), see [docs/PROTOCOL.md](docs/PROTOCOL.md#how-to-make-a-new-capture) and run:
+
+```bash
+python tools/decode_capture.py capture.pcapng   # needs Wireshark's tshark
+```
+
+Run the tests:
+
 ```bash
 python -m unittest discover -s tests -v
 ```
@@ -173,6 +186,7 @@ The tests need no hardware. They check that:
 - the plugin and the CLI use identical key tables (names, slots, positions);
 - the software-mode frame never contains `0x5A 0xA5`;
 - the color frame layout and the CLI argument validation are correct;
+- config blocks are parsed correctly (checked against a real read from the captures), and the CLI never builds a config write with the flash signature;
 - with Node.js installed, the plugin runs against a mock `device`, binds only to collection 6, and sends the expected packets in Canvas, Forced, shutdown and suspend.
 
 GitHub Actions runs them on every push.
