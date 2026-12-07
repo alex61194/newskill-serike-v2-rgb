@@ -110,7 +110,7 @@ Payload: 126 slots × 3 bytes. A key's color goes at `8 + slot × 3`. Only the 8
 | What byte 3 means | Change brightness and speed with the Fn keys, running `info` after each change |
 | Brightness | Capture while moving the brightness slider in the Newskill software |
 | Built-in effects and speed | Capture while picking 2–3 different effects and speeds |
-| Restore the keyboard's own effect when SignalRGB closes | Idea: read the stored block when the plugin starts, then write it back **without** the signature (RAM only) in `Shutdown()`. Needs a SignalRGB feature-report read (`device.get_report`) tested on the keyboard. |
+| Restore the keyboard's own effect when SignalRGB closes | Implemented as the plugin's experimental **On Exit → Keyboard Effect** option: in `Shutdown()` it reads the stored block and writes it back **without** the signature (RAM only). Still needs testing on the keyboard. |
 
 ## How to make a new capture
 

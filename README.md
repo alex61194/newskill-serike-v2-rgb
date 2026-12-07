@@ -91,6 +91,7 @@ The 520-byte color packet is allocated once and rewritten in place on every fram
 - **Lighting Mode:** `Canvas` (follows the active effect) or `Forced` (solid color).
 - **Forced Color:** the color used in Forced mode.
 - **Shutdown Color:** applied when SignalRGB closes or the PC shuts down. On **sleep/suspend** the keys are turned **off** instead.
+- **On Exit** *(experimental)*: `Shutdown Color` (default) or `Keyboard Effect`. `Keyboard Effect` reads the effect saved in the keyboard and reapplies it **in RAM only** when SignalRGB closes. It never writes to flash. If the read fails, the plugin falls back to the shutdown color.
 - **Conflicting processes:** `OemDrv.exe`, `Newskill.exe` and `Serike.exe` (OEM utilities that fight over the device).
 
 ---
