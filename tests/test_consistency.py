@@ -1,0 +1,144 @@
+"""Checks that the SignalRGB plugin and the Python CLI agree, without hardware.
+
+Run: python -m unittest discover -s tests
+"""
+import json
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import newskill_rgb as cli  # noqa: E402
+
+PLUGIN = ROOT / "ZZZ_Newskill_Serike_V2_TKL.js"
+JS = PLUGIN.read_text(encoding="utf-8")
+
+
+def js_array(name):
+    m = re.search(r"var " + name + r" = (\[.*?\]);\n", JS, re.S)
+    return json.loads(m.group(1))
+
+
+class TableTests(unittest.TestCase):
+    def test_plugin_and_cli_tables_match(self):
+        self.assertEqual(js_array("vLeds"), cli.V_LEDS)
+        self.assertEqual(js_array("vLedNames"), cli.KEY_NAMES)
+        self.assertEqual([p[0] for p in js_array("vLedPositions")], cli.KEY_X)
+
+    def test_tables_are_well_formed(self):
+        self.assertEqual(len(cli.V_LEDS), 86)
+        self.assertEqual(len(set(cli.V_LEDS)), 86, "duplicate matrix slot")
+        self.assertEqual(len(cli.KEY_NAMES), 86)
+        self.assertEqual(len(set(cli.KEY_NAMES)), 86, "duplicate key name")
+        self.assertTrue(all(0 <= s < cli.MATRIX_SLOTS for s in cli.V_LEDS))
+        positions = [tuple(p) for p in js_array("vLedPositions")]
+        self.assertEqual(len(positions), 86)
+        self.assertEqual(len(set(positions)), 86, "two keys on the same canvas point")
+
+
+class ReportTests(unittest.TestCase):
+    def test_software_mode_never_commits_to_flash(self):
+        r = cli.SOFTWARE_MODE_REPORT
+        self.assertEqual(len(r), cli.REPORT_SIZE)
+        self.assertEqual(r[:2], b"\x06\x04")
+        self.assertNotIn(b"\x5a\xa5", r)
+
+    def test_color_report_layout(self):
+        r = cli.make_color_report((1, 2, 3))
+        self.assertEqual(len(r), cli.REPORT_SIZE)
+        self.assertEqual(r[:8], b"\x06\x08\x00\x00\x01\x00\x7a\x01")
+        for slot in range(cli.MATRIX_SLOTS):
+            expected = b"\x01\x02\x03" if slot in cli.V_LEDS else b"\x00\x00\x00"
+            self.assertEqual(r[8 + slot * 3: 11 + slot * 3], expected, f"slot {slot}")
+
+    def test_single_slot(self):
+        r = cli.make_color_report((9, 9, 9), slot=84)
+        self.assertEqual(r[8 + 84 * 3: 11 + 84 * 3], b"\x09\x09\x09")
+        self.assertEqual(sum(r[8:]), 27)
+
+
+class FakeHid:
+    def __init__(self, paths):
+        self.paths = paths
+
+    def enumerate(self):
+        return [{"vendor_id": 0x05AC, "product_id": 0x024F, "usage_page": 0xFF00, "usage": 1,
+                 "interface_number": 1, "path": p} for p in self.paths]
+
+
+class DevicePathTests(unittest.TestCase):
+    def test_prefers_collection_6_on_windows(self):
+        paths = [rb"\\?\HID#VID_05AC&PID_024F&MI_01&Col03#x", rb"\\?\HID#VID_05AC&PID_024F&MI_01&Col05#x",
+                 rb"\\?\HID#VID_05AC&PID_024F&MI_01&Col06#x"]
+        self.assertEqual(cli.find_dev_path(FakeHid(paths), 0x05AC, 0x024F), paths[2])
+
+    def test_single_node_on_linux(self):
+        self.assertEqual(cli.find_dev_path(FakeHid([b"/dev/hidraw3"]), 0x05AC, 0x024F), b"/dev/hidraw3")
+
+
+class ArgumentTests(unittest.TestCase):
+    def test_bad_values_are_rejected(self):
+        for bad in (["300", "0", "0"], ["-1", "0", "0"], ["a", "b", "c"], ["1", "2"]):
+            with self.assertRaises(cli.CliError):
+                cli.parse_rgb(bad)
+        for bad in ("ZZZZZZ", "12345", ""):
+            with self.assertRaises(cli.CliError):
+                cli.parse_hex_color(bad)
+        for bad in ("102", "-1", "x"):
+            with self.assertRaises(cli.CliError):
+                cli.parse_slot(bad)
+        with self.assertRaises(cli.CliError):
+            cli.find_key("NotAKey")
+
+    def test_good_values(self):
+        self.assertEqual(cli.parse_hex_color("#ff8800"), (255, 136, 0))
+        self.assertEqual(cli.parse_hex_color("F80"), (255, 136, 0))
+        self.assertEqual(cli.find_key("esc"), 0)
+        self.assertEqual(cli.find_key("Ñ"), 63)
+        self.assertEqual(cli.scale((255, 100, 0), 50), (128, 50, 0))
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class PluginTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        out = subprocess.run(
+            ["node", str(ROOT / "tests" / "plugin_harness.mjs"), str(PLUGIN)],
+            capture_output=True, text=True, encoding="utf-8", check=True,
+        ).stdout
+        cls.r = json.loads(out)
+
+    def test_layout_grid(self):
+        self.assertEqual(self.r["size"], [18, 6])
+        self.assertEqual(len(self.r["names"]), 108)
+        self.assertEqual(len(self.r["positions"]), 108)
+        for name in cli.KEY_NAMES:
+            self.assertIn(name, self.r["names"])
+
+    def test_validate_only_collection_6(self):
+        self.assertEqual(self.r["validate"], {"col6": True, "col5": False, "iface0": False})
+
+    def test_initialize_matches_cli_and_never_commits(self):
+        self.assertEqual(len(self.r["init"]), 1)
+        sent = bytes(self.r["init"][0]["data"])
+        self.assertEqual(sent, cli.SOFTWARE_MODE_REPORT)
+
+    def test_canvas_render_maps_each_key(self):
+        data = self.r["canvas"][0]["data"]
+        positions = js_array("vLedPositions")
+        for (x, y), slot in zip(positions, cli.V_LEDS):
+            self.assertEqual(data[8 + slot * 3: 11 + slot * 3], [x, y, 200])
+
+    def test_forced_and_shutdown_colors(self):
+        self.assertEqual(bytes(self.r["forced"][0]["data"]), cli.make_color_report((0x12, 0x34, 0x56)))
+        self.assertEqual(bytes(self.r["shutdown"][0]["data"]), cli.make_color_report((10, 11, 12)))
+        self.assertEqual(bytes(self.r["suspend"][0]["data"]), cli.make_color_report((0, 0, 0)))
+
+
+if __name__ == "__main__":
+    unittest.main()
