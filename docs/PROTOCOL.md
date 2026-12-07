@@ -74,7 +74,7 @@ Values observed so far:
 | Offset | Factory **[pcap]** | After the OEM app set a color **[pcap]** | Read from the keyboard on 2026-12-07 **[hw]** | Meaning **[guess]** |
 |---|---|---|---|---|
 | 3 | `01` | `01` | `03` | brightness or speed? |
-| 9 (`MM`) | `00` | `01` | `00` | mode: `00` built-in effect, `01` custom colors |
+| 9 (`MM`) | `00` | `01` | `00` | mode: `00` built-in effect (confirmed **[hw]**), `01` custom colors |
 | 10 (`EE`) | `06` | `15` | `0b` | effect number |
 
 The keyboard's built-in effect (effect `0x0b`, byte 3 = `03`) was probably chosen with Fn key combinations, and the keyboard saved it to flash on its own. Likely candidates for brightness, speed and direction are the repeated `04 47` / `07 44` pairs (per-profile or per-effect settings?) and bytes 11–31 **[guess]**.
@@ -102,15 +102,21 @@ Payload: 126 slots × 3 bytes. A key's color goes at `8 + slot × 3`. Only the 8
 
 ---
 
+### Tested on the keyboard: restoring its own effect
+On 2026-12-07, with SignalRGB closed, the exact sequence of the plugin's **On Exit → Keyboard Effect** option was sent from Python **[hw]**:
+1. Custom mode (unsigned `0x04`, mode `01`) and solid red with `0x08`, as SignalRGB leaves the keyboard.
+2. `0x84` + `GET`: stored block, mode `00`, effect `0x0b`, signed.
+3. The same block written back with `0x04` and **without** `5A A5`.
+
+The keyboard went back to its own built-in effect at once, with no reboot. This confirms that mode `00` means "built-in effect" and that an unsigned write is enough to leave custom mode. The full path through SignalRGB (turning the option on and quitting from the tray) sends the same bytes (see `tests/plugin_harness.mjs`) but has not been run by hand yet.
+
 ## Still unknown
 
 | Topic | How to find out |
 |---|---|
-| Is mode `00` really "built-in effect"? | `python newskill_rgb.py factory` (RAM only) with SignalRGB closed, then watch the keyboard |
 | What byte 3 means | Change brightness and speed with the Fn keys, running `info` after each change |
 | Brightness | Capture while moving the brightness slider in the Newskill software |
 | Built-in effects and speed | Capture while picking 2–3 different effects and speeds |
-| Restore the keyboard's own effect when SignalRGB closes | Implemented as the plugin's experimental **On Exit → Keyboard Effect** option: in `Shutdown()` it reads the stored block and writes it back **without** the signature (RAM only). Still needs testing on the keyboard. |
 
 ## How to make a new capture
 
