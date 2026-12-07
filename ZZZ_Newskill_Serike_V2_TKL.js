@@ -18,6 +18,7 @@ export function ImageUrl() { return "https://raw.githubusercontent.com/alex61194
 
 /* global
 shutdownColor:readonly
+exitBehavior:readonly
 LightingMode:readonly
 forcedColor:readonly
 */
@@ -30,6 +31,15 @@ export function ControllableParameters() {
             description: "Color applied when SignalRGB closes or the PC shuts down (on sleep/suspend the keys are turned off)",
             type: "color",
             default: "#000000"
+        },
+        {
+            property: "exitBehavior",
+            group: "lighting",
+            label: "On Exit",
+            description: "What the keyboard shows when SignalRGB closes. 'Keyboard Effect' (experimental) restores the keyboard's own saved effect, in RAM only",
+            type: "combobox",
+            values: ["Shutdown Color", "Keyboard Effect"],
+            default: "Shutdown Color"
         },
         {
             property: "LightingMode",
@@ -166,6 +176,9 @@ export function Render() {
 }
 
 export function Shutdown(SystemSuspending) {
+    if (!SystemSuspending && exitBehavior === "Keyboard Effect" && restoreStoredConfig()) {
+        return;
+    }
     var color = SystemSuspending ? [0, 0, 0] : hexToRgb(shutdownColor);
     var i, ledIdx;
     for (i = 0; i < vLeds.length; i++) {
@@ -216,6 +229,38 @@ function sendSoftwareMode() {
 
     device.send_report(modePacket, REPORT_SIZE);
     device.pause(20);
+}
+
+// Reads the config block saved in the keyboard (0x84 + GET_FEATURE_REPORT; reads always
+// return the stored block, not the RAM state) and writes it back WITHOUT the 0x5A 0xA5
+// signature, so the keyboard goes back to its own effect without any flash write.
+// Returns false (caller falls back to the shutdown color) if the block can't be read.
+function restoreStoredConfig() {
+    var readPacket = new Array(REPORT_SIZE).fill(0);
+    readPacket[0] = 0x06;
+    readPacket[1] = 0x84;
+    readPacket[4] = 0x01;
+    readPacket[6] = 0x80;
+
+    for (var attempt = 0; attempt < 3; attempt++) {
+        device.send_report(readPacket, REPORT_SIZE);
+        device.pause(10);
+        var answer = device.get_report([0x06], REPORT_SIZE);
+        if (answer && answer.length >= 136 && answer[0] === 0x06 && answer[1] === 0x84 &&
+            answer[134] === 0x5A && answer[135] === 0xA5) {
+            var writePacket = new Array(REPORT_SIZE).fill(0);
+            var header = [0x06, 0x04, 0x00, 0x00, 0x01, 0x00, 0x80, 0x00];
+            var i;
+            for (i = 0; i < 8; i++) { writePacket[i] = header[i]; }
+            for (i = 0; i < 126; i++) { writePacket[8 + i] = answer[8 + i]; } // signature left out
+            device.send_report(writePacket, REPORT_SIZE);
+            device.pause(20);
+            device.log("Newskill Serike V2: restored stored effect (mode " + answer[17] + ", effect " + answer[18] + ")");
+            return true;
+        }
+    }
+    device.log("Newskill Serike V2: could not read the stored config, using the shutdown color");
+    return false;
 }
 
 function hexToRgb(hex) {

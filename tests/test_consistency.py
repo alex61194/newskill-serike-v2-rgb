@@ -159,7 +159,8 @@ class PluginTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         out = subprocess.run(
-            ["node", str(ROOT / "tests" / "plugin_harness.mjs"), str(PLUGIN)],
+            ["node", str(ROOT / "tests" / "plugin_harness.mjs"), str(PLUGIN),
+             (FACTORY_READ + bytes(cli.REPORT_SIZE - len(FACTORY_READ))).hex()],
             capture_output=True, text=True, encoding="utf-8", check=True,
         ).stdout
         cls.r = json.loads(out)
@@ -193,3 +194,32 @@ class PluginTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class PluginExitTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = PluginTests.r if hasattr(PluginTests, "r") else None
+        if cls.r is None:
+            PluginTests.setUpClass()
+            cls.r = PluginTests.r
+
+    def test_default_exit_does_not_read(self):
+        self.assertFalse(any(x.get("get") for x in self.r["shutdown"]))
+
+    def test_restore_writes_stored_block_in_ram_only(self):
+        sent = self.r["restore"]
+        writes = [bytes(x["data"]) for x in sent if not x.get("get")]
+        self.assertEqual(writes[0], cli.READ_CONFIG_REPORT)
+        restored = writes[-1]
+        self.assertEqual(restored, cli.make_config_report(*cli.FACTORY_MODE))
+        self.assertNotIn(cli.CONFIG_SIGNATURE, restored)
+
+    def test_restore_skipped_on_suspend(self):
+        self.assertEqual(bytes(self.r["restoreSuspend"][0]["data"]), cli.make_color_report((0, 0, 0)))
+
+    def test_failed_read_falls_back_to_shutdown_color(self):
+        writes = [bytes(x["data"]) for x in self.r["restoreFailed"] if not x.get("get")]
+        self.assertEqual(writes.count(cli.READ_CONFIG_REPORT), 3)
+        self.assertEqual(writes[-1], cli.make_color_report((10, 11, 12)))
