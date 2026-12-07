@@ -44,6 +44,11 @@ p.Initialize(); out.init = sent.splice(0);
 p.Render(); out.canvas = sent.splice(0);
 globalThis.LightingMode = "Forced";
 p.Render(); out.forced = sent.splice(0);
+p.Render(); out.forcedRepeat = sent.splice(0);          // unchanged frame: skipped
+for (let n = 0; n < 100; n++) { p.Render(); }
+out.keepalive = sent.splice(0);                           // one re-send per 100 skipped frames
+p.Initialize(); sent.splice(0);
+p.Render(); out.afterReinit = sent.splice(0);             // first frame after Initialize is sent
 p.Shutdown(false); out.shutdown = sent.splice(0);
 p.Shutdown(true); out.suspend = sent.splice(0);
 globalThis.exitBehavior = "Keyboard Effect";

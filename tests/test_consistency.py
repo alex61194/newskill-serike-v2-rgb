@@ -106,6 +106,19 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(dev.sent, [cli.READ_CONFIG_REPORT])
         self.assertEqual(cfg["mode"], 0)
 
+    def test_restore_report_is_the_stored_block_without_signature(self):
+        cfg = cli.parse_config(FACTORY_READ)
+        r = cli.make_restore_report(cfg["block"])
+        self.assertEqual(r, cli.make_config_report(*cli.FACTORY_MODE))
+        self.assertNotIn(cli.CONFIG_SIGNATURE, r)
+        with self.assertRaises(cli.CliError):
+            cli.make_restore_report(bytes(cli.CONFIG_SIZE))  # not a stored block
+
+    def test_restore_command_reads_then_writes(self):
+        dev = FakeDevice(FACTORY_READ + bytes(cli.REPORT_SIZE - len(FACTORY_READ)))
+        cli.cmd_restore(dev)
+        self.assertEqual(dev.sent, [cli.READ_CONFIG_REPORT, cli.make_config_report(*cli.FACTORY_MODE)])
+
     def test_bad_answer_is_reported(self):
         with self.assertRaises(cli.CliError):
             cli.parse_config(b"")
@@ -185,6 +198,12 @@ class PluginTests(unittest.TestCase):
         positions = js_array("vLedPositions")
         for (x, y), slot in zip(positions, cli.V_LEDS):
             self.assertEqual(data[8 + slot * 3: 11 + slot * 3], [x, y, 200])
+
+    def test_unchanged_frames_are_skipped_with_keepalive(self):
+        forced = cli.make_color_report((0x12, 0x34, 0x56))
+        self.assertEqual(self.r["forcedRepeat"], [])
+        self.assertEqual([bytes(x["data"]) for x in self.r["keepalive"]], [forced])
+        self.assertEqual([bytes(x["data"]) for x in self.r["afterReinit"]], [forced])
 
     def test_forced_and_shutdown_colors(self):
         self.assertEqual(bytes(self.r["forced"][0]["data"]), cli.make_color_report((0x12, 0x34, 0x56)))
