@@ -95,6 +95,8 @@ So the zones are most likely the **R, G and B channels**, on or off. That gives 
 ### `0x08` — direct RGB
 Payload: 126 slots × 3 bytes. A key's color goes at `8 + slot × 3`. Only the 86 slots in `vLeds` light anything. This is what the plugin streams every frame, after switching to custom mode with an unsigned `0x04` **[hw]**.
 
+**Send every frame, even unchanged ones** **[hw]**. A version of the plugin that skipped identical frames (with a re-send every 100 renders) broke pausing: with lighting paused in SignalRGB the keyboard stayed frozen on the last frame. With every frame sent, it turns off as expected. Why is not known for sure (perhaps the keyboard goes dark when frames stop, and the keepalive kept it lit).
+
 ---
 
 ## Electrical matrix
