@@ -85,9 +85,7 @@ Keys are not wired in order: the PCB uses a 17 × 6 matrix, so `slot = 6 × colu
 `LedNames()` / `LedPositions()` register the full 18 × 6 grid (108 points), so the canvas has no gaps. Grid points that hold a key carry that key's name, and the empty points show as `- x,y`. When rendering, each key samples the canvas at its own position.
 
 ### 6. Render loop
-The 520-byte color packet is allocated once and rewritten in place on every frame. There is no `new Array()` or `concat` per frame. `device.color()` returns a fresh array, so the loop isn't strictly allocation-free, but the per-frame garbage is small. After each frame it sends, the plugin waits 10 ms (`device.pause(10)`) so the keyboard can keep up.
-
-A frame identical to the last one sent is **not sent again**: the check happens while the packet is filled, at no extra cost. With static effects (or Forced mode) this takes the USB traffic down to one frame every 100 renders, a keepalive in case the keyboard lost a frame. The first frame after `Initialize()` and the shutdown frame are always sent.
+The 520-byte color packet is allocated once and rewritten in place on every frame. There is no `new Array()` or `concat` per frame. `device.color()` returns a fresh array, so the loop isn't strictly allocation-free, but the per-frame garbage is small. After each frame the plugin waits 10 ms (`device.pause(10)`) so the keyboard can keep up.
 
 ### 7. Settings and shutdown
 - **Lighting Mode:** `Canvas` (follows the active effect) or `Forced` (solid color).

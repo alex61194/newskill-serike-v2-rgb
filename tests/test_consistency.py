@@ -199,12 +199,6 @@ class PluginTests(unittest.TestCase):
         for (x, y), slot in zip(positions, cli.V_LEDS):
             self.assertEqual(data[8 + slot * 3: 11 + slot * 3], [x, y, 200])
 
-    def test_unchanged_frames_are_skipped_with_keepalive(self):
-        forced = cli.make_color_report((0x12, 0x34, 0x56))
-        self.assertEqual(self.r["forcedRepeat"], [])
-        self.assertEqual([bytes(x["data"]) for x in self.r["keepalive"]], [forced])
-        self.assertEqual([bytes(x["data"]) for x in self.r["afterReinit"]], [forced])
-
     def test_forced_and_shutdown_colors(self):
         self.assertEqual(bytes(self.r["forced"][0]["data"]), cli.make_color_report((0x12, 0x34, 0x56)))
         self.assertEqual(bytes(self.r["shutdown"][0]["data"]), cli.make_color_report((10, 11, 12)))

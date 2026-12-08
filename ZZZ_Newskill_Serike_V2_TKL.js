@@ -138,32 +138,14 @@ export function Initialize() {
         device.log("Newskill Serike V2: set_endpoint warning: " + e);
     }
     sendSoftwareMode();
-    _skipped = KEEPALIVE_FRAMES; // first frame after (re)initialising is always sent
     device.log("Newskill Serike V2: software RGB mode active");
 }
 
 var _lastForced = "";
 var _cachedForced = [0, 0, 0];
 
-// `packet` always holds the last frame sent, so an unchanged frame is detected while it is
-// filled and not sent again (static effects then cost almost no USB traffic). A frame is
-// still re-sent every KEEPALIVE_FRAMES skipped renders, in case the keyboard lost it.
-var KEEPALIVE_FRAMES = 100;
-var _skipped = KEEPALIVE_FRAMES; // send the first frame unconditionally
-
-function setLed(ledIdx, r, g, b) {
-    if (packet[ledIdx] === r && packet[ledIdx + 1] === g && packet[ledIdx + 2] === b) {
-        return false;
-    }
-    packet[ledIdx]     = r;
-    packet[ledIdx + 1] = g;
-    packet[ledIdx + 2] = b;
-    return true;
-}
-
 export function Render() {
-    var i, color, r, g, b;
-    var changed = false;
+    var i, color, r, g, b, ledIdx;
 
     if (LightingMode === "Forced") {
         if (forcedColor !== _lastForced) {
@@ -174,20 +156,21 @@ export function Render() {
         g = _cachedForced[1];
         b = _cachedForced[2];
         for (i = 0; i < vLeds.length; i++) {
-            if (setLed(8 + (vLeds[i] * 3), r, g, b)) { changed = true; }
+            ledIdx = 8 + (vLeds[i] * 3);
+            packet[ledIdx]     = r;
+            packet[ledIdx + 1] = g;
+            packet[ledIdx + 2] = b;
         }
     } else {
         for (i = 0; i < vLeds.length; i++) {
             color = device.color(vLedPositions[i][0], vLedPositions[i][1]) || [0, 0, 0];
-            if (setLed(8 + (vLeds[i] * 3), color[0], color[1], color[2])) { changed = true; }
+            ledIdx = 8 + (vLeds[i] * 3);
+            packet[ledIdx]     = color[0];
+            packet[ledIdx + 1] = color[1];
+            packet[ledIdx + 2] = color[2];
         }
     }
 
-    if (!changed && _skipped < KEEPALIVE_FRAMES) {
-        _skipped++;
-        return;
-    }
-    _skipped = 0;
     device.send_report(packet, REPORT_SIZE);
     device.pause(10);
 }
@@ -197,11 +180,13 @@ export function Shutdown(SystemSuspending) {
         return;
     }
     var color = SystemSuspending ? [0, 0, 0] : hexToRgb(shutdownColor);
-    var i;
+    var i, ledIdx;
     for (i = 0; i < vLeds.length; i++) {
-        setLed(8 + (vLeds[i] * 3), color[0], color[1], color[2]);
+        ledIdx = 8 + (vLeds[i] * 3);
+        packet[ledIdx]     = color[0];
+        packet[ledIdx + 1] = color[1];
+        packet[ledIdx + 2] = color[2];
     }
-    _skipped = KEEPALIVE_FRAMES;
     device.send_report(packet, REPORT_SIZE);
     device.pause(10);
 }
