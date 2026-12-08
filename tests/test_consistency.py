@@ -106,6 +106,19 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(dev.sent, [cli.READ_CONFIG_REPORT])
         self.assertEqual(cfg["mode"], 0)
 
+    def test_restore_report_is_the_stored_block_without_signature(self):
+        cfg = cli.parse_config(FACTORY_READ)
+        r = cli.make_restore_report(cfg["block"])
+        self.assertEqual(r, cli.make_config_report(*cli.FACTORY_MODE))
+        self.assertNotIn(cli.CONFIG_SIGNATURE, r)
+        with self.assertRaises(cli.CliError):
+            cli.make_restore_report(bytes(cli.CONFIG_SIZE))  # not a stored block
+
+    def test_restore_command_reads_then_writes(self):
+        dev = FakeDevice(FACTORY_READ + bytes(cli.REPORT_SIZE - len(FACTORY_READ)))
+        cli.cmd_restore(dev)
+        self.assertEqual(dev.sent, [cli.READ_CONFIG_REPORT, cli.make_config_report(*cli.FACTORY_MODE)])
+
     def test_bad_answer_is_reported(self):
         with self.assertRaises(cli.CliError):
             cli.parse_config(b"")

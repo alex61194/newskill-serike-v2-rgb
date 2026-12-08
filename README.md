@@ -135,6 +135,7 @@ python newskill_rgb.py rainbow --seconds 30    # animated rainbow, Ctrl+C to sto
 python newskill_rgb.py test                    # cycle through the basic colors
 
 python newskill_rgb.py info                    # read the keyboard's config (writes nothing)
+python newskill_rgb.py restore                 # back to the keyboard's own saved effect, RAM only
 python newskill_rgb.py factory                 # EXPERIMENTAL: factory built-in effect, RAM only
 
 # Any color command accepts --brightness 0-100

@@ -36,7 +36,7 @@ export function ControllableParameters() {
             property: "exitBehavior",
             group: "lighting",
             label: "On Exit",
-            description: "What the keyboard shows when SignalRGB closes. 'Keyboard Effect' (experimental) restores the keyboard's own saved effect, in RAM only",
+            description: "What the keyboard shows when SignalRGB closes. 'Keyboard Effect' restores the keyboard's own saved effect, in RAM only",
             type: "combobox",
             values: ["Shutdown Color", "Keyboard Effect"],
             default: "Shutdown Color"

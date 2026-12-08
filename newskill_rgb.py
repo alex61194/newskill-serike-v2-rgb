@@ -102,6 +102,19 @@ def make_config_report(mode, effect):
     return report + b'\x00' * (REPORT_SIZE - len(report))
 
 
+def make_restore_report(block):
+    """Config write (0x04) of a block read from the keyboard, WITHOUT its signature.
+
+    Same thing the SignalRGB plugin's "On Exit -> Keyboard Effect" sends: the keyboard goes
+    back to its own saved effect, in RAM only (no flash write, no reboot).
+    """
+    block = bytes(block)
+    if len(block) != CONFIG_SIZE or block[-2:] != CONFIG_SIGNATURE:
+        raise CliError("the config read from the keyboard is not a stored block; nothing was written")
+    report = CONFIG_HEADER + block[:-2]
+    return report + b'\x00' * (REPORT_SIZE - len(report))
+
+
 # Switches the keyboard to software-controlled colors (same frame as the SignalRGB plugin).
 SOFTWARE_MODE_REPORT = make_config_report(*CUSTOM_MODE)
 
@@ -312,6 +325,12 @@ def cmd_info(dev):
         print(f"    {i:3d}: {block[i:i + 16].hex(' ')}")
 
 
+def cmd_restore(dev):
+    cfg = read_config(dev)
+    send(dev, make_restore_report(cfg['block']))
+    print(f"Restored the keyboard's own effect: {cfg['meaning']} (RAM only, nothing saved)")
+
+
 def open_device(hid_mod, vid, pid):
     path = find_dev_path(hid_mod, vid, pid)
     if not path:
@@ -377,6 +396,8 @@ def build_parser():
   rainbow              Animated rainbow (Ctrl+C to stop)
   test                 Cycle through the basic colors
   info                 Read the keyboard's current config (writes nothing)
+  restore              Go back to the keyboard's own saved effect (RAM only),
+                       e.g. after SignalRGB crashed or was killed
   factory              EXPERIMENTAL: switch to the factory built-in effect,
                        in RAM only (unplugging the keyboard undoes it)
 
@@ -417,7 +438,7 @@ def plan_action(args):
         slot = find_key(p[0]) if a == 'key' else parse_slot(p[0])
         rgb = parse_rgb(p[1:]) if len(p) > 1 else (255, 255, 255)
         return f"{a} {p[0]} (slot {slot}) -> {rgb}", make_color_report(scale(rgb, args.brightness), slot=slot)
-    if a in ('rainbow', 'test', 'info', 'factory'):
+    if a in ('rainbow', 'test', 'info', 'restore', 'factory'):
         return None
     raise CliError(f"unknown action '{args.action}'. Run with -h for help.")
 
@@ -441,6 +462,9 @@ def main(argv=None):
     try:
         if action == 'info':
             cmd_info(dev)
+            return 0
+        if action == 'restore':
+            cmd_restore(dev)
             return 0
         if action == 'factory':
             print("EXPERIMENTAL: switching to the factory built-in effect (RAM only, nothing is saved)")
